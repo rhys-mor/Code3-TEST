@@ -11,7 +11,10 @@ const BACKUP_KEY = 'todo-app-data-backup';
  * Atomically write data to localStorage with backup
  * @throws {DOMException} If quota exceeded
  */
-export async function atomicWrite(data: AppData): Promise<void> {
+export async function atomicWrite(keyOrData: string | AppData, dataArg?: AppData): Promise<boolean> {
+  const key = typeof keyOrData === 'string' ? keyOrData : STORAGE_KEY;
+  const data = typeof keyOrData === 'string' ? dataArg! : keyOrData;
+
   try {
     const serialized = JSON.stringify(data);
 
@@ -22,28 +25,27 @@ export async function atomicWrite(data: AppData): Promise<void> {
     }
 
     // Step 1: Save backup of current data
-    const currentData = localStorage.getItem(STORAGE_KEY);
+    const currentData = localStorage.getItem(key);
     if (currentData) {
-      localStorage.setItem(BACKUP_KEY, currentData);
+      localStorage.setItem(`${key}-backup`, currentData);
     }
 
     // Step 2: Write new data
-    localStorage.setItem(STORAGE_KEY, serialized);
+    localStorage.setItem(key, serialized);
 
     // Step 3: Verify write succeeded
-    const written = localStorage.getItem(STORAGE_KEY);
+    const written = localStorage.getItem(key);
     if (written !== serialized) {
       throw new Error('Write verification failed');
     }
+    return true;
   } catch (error) {
     // Rollback to backup if write failed
-    const backup = localStorage.getItem(BACKUP_KEY);
+    const backup = localStorage.getItem(`${key}-backup`);
     if (backup) {
-      localStorage.setItem(STORAGE_KEY, backup);
+      localStorage.setItem(key, backup);
     }
-
-    // Re-throw to let caller handle
-    throw error;
+    return false;
   }
 }
 
@@ -51,9 +53,9 @@ export async function atomicWrite(data: AppData): Promise<void> {
  * Read and validate data from localStorage
  * @returns {AppData | null} Parsed data or null if corrupted
  */
-export function readStorage(): AppData | null {
+export function readStorage(key: string = STORAGE_KEY): AppData | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) {
       return null;
     }
@@ -76,19 +78,23 @@ export function readStorage(): AppData | null {
 /**
  * Validate storage integrity without reading full data
  */
-export function validateStorage(): boolean {
+export function validateStorage(key: string = STORAGE_KEY): { isValid: boolean; data: AppData | null; error: any } {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) {
-      return true; // Empty is valid
+      return { isValid: false, data: null, error: new Error('Missing storage data') };
     }
 
     const parsed = JSON.parse(raw);
     const validationResult = AppDataSchema.safeParse(parsed);
 
-    return validationResult.success;
-  } catch {
-    return false;
+    if (!validationResult.success) {
+      return { isValid: false, data: null, error: validationResult.error };
+    }
+
+    return { isValid: true, data: validationResult.data, error: null };
+  } catch (error) {
+    return { isValid: false, data: null, error };
   }
 }
 
